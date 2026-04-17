@@ -14,7 +14,7 @@ default_boundary_conditions = {'Border': [
                                ]}
 
 class Scenario:
-    def __init__(self, simTime=100, uLB=0.02, velocity_SI=1, viscosity_SI=1.562e-5, Href_SI=0.2,
+    def __init__(self, simTime=100, uLB=0.02, velocity_SI=1, viscosity_SI=0.00625, Href_SI=0.2,
                  boundary_conditions=None, domainScaling=(3, 1, 1), cells_per_block=(256, 64, 64), 
                  periodic=(0, 0, 1), dx_SI=0.1, meshFile=str("bunny.obj"), cuda_blocks=(64, 1, 1),
                  cuda_enabled_mpi=False, inner_outer_split=(1, 1, 1), vtk_write_frequency=0, 
@@ -111,7 +111,7 @@ def run():
         scenario = Scenario(    simTime=100,
                                 uLB=0.08,
                                 boundary_conditions=boundary_conditions,
-                                cells_per_block=(128, 32, 32),
+                                cells_per_block=(512, 128, 128),
                                 dx_SI=0.03, 
                                 meshFile=str("cube.obj"),
                                 domainScaling=(6, 2, 2),

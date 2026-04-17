@@ -197,11 +197,11 @@ with CodeGeneration() as ctx:
     #   Boundary conditions
     nu = lattice_viscosity_from_relaxation_rate(omega)
     u_tau_target = sp.Symbol("target_u_tau")
-
+    z0 = sp.Symbol("z0")
     noslip = NoSlip()
     freeslip_top = FreeSlip(stencil, normal_direction=normal_direction_top)
 
-    wall_function_model = SpaldingsLaw(viscosity=nu, kappa=0.41, b=5.5, newton_steps=5)
+    wall_function_model = MoninObukhovSimilarityTheory(z0=z0, kappa=0.41)
     wfb_common_params = {
         'lb_method': lbm_method,
         'velocity_field': velocity,

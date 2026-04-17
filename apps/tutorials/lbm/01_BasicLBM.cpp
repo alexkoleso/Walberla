@@ -32,7 +32,7 @@
 
 namespace walberla {
 
-using LatticeModel_T = lbm::D2Q9<lbm::collision_model::SRT>;
+using LatticeModel_T = lbm::D3Q19<lbm::collision_model::SRT>;
 using Stencil_T = LatticeModel_T::Stencil;
 using CommunicationStencil_T = LatticeModel_T::CommunicationStencil;
 

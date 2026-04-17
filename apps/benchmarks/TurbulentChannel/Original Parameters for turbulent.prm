@@ -1,0 +1,74 @@
+TurbulentChannel
+{
+    // -----------------------------
+    // Domain / resolution (cells)
+    // -----------------------------
+    channel_half_width      100;     // wall-normal half-height (Ny)
+    size_flow_axis          250;    // streamwise length (Nx)
+    size_remaining_axis     250;    // spanwise width (Nz)
+    full_channel            0;      // 0 = half-channel (top is FreeSlip), 1 = full channel (two walls)
+
+    // -----------------------------
+    // Flow targets / numerics
+    // -----------------------------
+    //target_friction_Reynolds 1000;
+    //target_bulk_velocity     0.1;
+    //z0	     0.1; //Rougness
+    target_friction_velocity 0.004;
+    target_bulk_velocity     0.0954654;
+    omega                    1.999;
+    z0                       59.81872215;
+
+    timesteps               5000;
+
+    // -----------------------------
+    // Wall model / boundary flags
+    // -----------------------------
+    wall_boundary_condition  WFB;   // WFB or NoSlip 
+    sampling_shift           0;
+    velocity_filter_width 2;
+    
+
+
+
+    // -----------------------------
+    // Obstacle selection
+    // -----------------------------
+    obstacle_type           cube;   // cube | cylinder | none
+
+    // cylinder parameters
+    cylinder_radius         0;     // used only if obstacle_type=cylinder
+
+    // cube parameters (half-sizes in cells; full cube = 2*half in each direction)
+    cube_half_x             10;     // used only if obstacle_type=cube
+    cube_half_y             10;
+    cube_half_z             10;
+    // If true and obstacle_type=cube:
+    // force cube to sit on bottom wall with no leak layer (bottommost cell centers at y=0.5)
+    cube_on_ground          1;      // 1=true, 0=fals
+
+    // obstacle center (relative 0..1 along axes: flow, wall, remaining)
+    obj_center_flow         0.25;
+    obj_center_wall         0.5; //ignored if cube on ground
+    obj_center_rem          0.50;
+
+    // -----------------------------
+    // Output controls
+    // -----------------------------
+    vtk_frequency           100;
+    plot_frequency          100;
+    separate_files          0;
+
+    // Optional starts (only include if you want them)
+    // vtk_start_timesteps   0;
+    // plot_start_timesteps  0;
+    // sampling_start_timesteps 0;
+    // sampling_interval_timesteps 0;
+}
+
+StabilityChecker
+{
+   checkFrequency 200;
+   streamOutput   false;
+   vtkOutput      true;
+}

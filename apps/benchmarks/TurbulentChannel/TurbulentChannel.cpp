@@ -22,6 +22,7 @@
 #include <cmath>
 #include <string>
 #include <iostream>
+#include <sstream>
 
 #include <blockforest/all.h>
 #include <core/all.h>
@@ -93,7 +94,7 @@ namespace walberla {
    void setVelocityFieldsAsmuth( const std::weak_ptr<StructuredBlockStorage>& forest,
                                  const BlockDataID & velocityFieldId, const BlockDataID & meanVelocityFieldId,
                                  const real_t frictionVelocity, const uint_t channel_half_width,
-                                 const real_t B, const real_t kappa, const real_t viscosity,
+                                 const real_t B, const real_t kappa, const real_t viscosity, const real_t z0,
                                  const uint_t wallAxis, const uint_t flowAxis ) {
 
       auto blocks = forest.lock();
@@ -123,20 +124,24 @@ namespace walberla {
             const auto rel_x = cellCenter[flowAxis] / domainSize[flowAxis];
             const auto rel_z = cellCenter[remAxis] / domainSize[remAxis];
 
-            const real_t pos = std::max(delta - std::abs(y - delta - 1_r), 0.05_r);
-            const auto rel_y = pos / delta;
-
-            auto initialVel = frictionVelocity * (std::log(frictionVelocity * pos / viscosity) / kappa + B);
-
+            //const real_t pos = std::max(delta - std::abs(y - delta - 1_r), 0.05_r);
+            const real_t z = std::max(y, 0.5_r);
+            //const auto rel_y = pos / delta;
+            const auto rel_y = z / delta;// for roughness height as offset
+            //auto initialVel = frictionVelocity * (std::log(frictionVelocity * pos / viscosity) / kappa + B);
+            auto initialVel = (frictionVelocity / kappa) * std::log(( z + z0) / z0); // log-law initial profile with roughness height as offset 
             Vector3<real_t> vel;
             vel[flowAxis] = initialVel;
 
-            vel[remAxis] = 2_r * frictionVelocity / kappa * std::sin(math::pi * 16_r * rel_x) *
+            //vel[remAxis] = 0_r;// no initial velocity in rem direction
+            //vel[wallAxis] = 0_r;// no initial velocity in wall-normal direction
+
+            vel[remAxis] = 0.05_r * frictionVelocity / kappa * std::sin(math::pi * 16_r * rel_x) *
                            std::sin(math::pi * 8_r * rel_y) / (std::pow(rel_y, 2_r) + 1_r);
 
-            vel[wallAxis] = 8_r * frictionVelocity / kappa *
+            vel[wallAxis] = 0.02_r * frictionVelocity / kappa *
                             (std::sin(math::pi * 8_r * rel_z) * std::sin(math::pi * 8_r * rel_y) +
-                             std::sin(math::pi * 8_r * rel_x)) / (std::pow(0.5_r * delta - pos, 2_r) + 1_r);
+                             std::sin(math::pi * 8_r * rel_x)) / (std::pow(0.5_r * delta - z, 2_r) + 1_r);
 
             for(uint_t d = 0; d < 3; ++d) {
                velocityField->get(*cellIt, d) = vel[d];
@@ -148,7 +153,7 @@ namespace walberla {
 
    } // function setVelocityFieldsHenrik
 
-   /// SIMULATION PARAMETERS
+   ///  PARAMETERS
 
    struct SimulationParameters {
 
@@ -156,15 +161,49 @@ namespace walberla {
       {
          channelHalfWidth = config.getParameter<uint_t>("channel_half_width");
          fullChannel = config.getParameter<bool>("full_channel", false);
+         // 2-27 adding object - Alex ****************************************************************************************************** config file
+         cylRadius = config.getParameter<uint_t>("cylinder_radius", cylRadius);
 
+         //3/6/26 *******************************************************************************
+         obstacleType = config.getParameter<std::string>("obstacle_type", "cylinder"); // default to cylinder for safety
+         cubeHalfX    = config.getParameter<uint_t>("cube_half_x", 0);
+         cubeHalfY    = config.getParameter<uint_t>("cube_half_y", 0);
+         cubeHalfZ    = config.getParameter<uint_t>("cube_half_z", 0);
+         objCenterFlowRel = config.getParameter<real_t>("obj_center_flow", 0.25_r);
+         objCenterWallRel = config.getParameter<real_t>("obj_center_wall", 0.50_r);
+         objCenterRemRel  = config.getParameter<real_t>("obj_center_rem",  0.50_r);
+
+         cubeOnGround = config.getParameter<bool>("cube_on_ground", false);
+        
+         
          /// TARGET QUANTITIES
 
-         targetFrictionReynolds = config.getParameter<real_t>("target_friction_reynolds");
-         targetBulkVelocity = config.getParameter<real_t>("target_bulk_velocity", 0.05_r);
+          //Rouhness factor for WFB ************************************************************************************************Anowar
+        
+         //z0 = config.getParameter<real_t>("z0", 0.1_r);
+         //targetFrictionReynolds = config.getParameter<real_t>("target_friction_reynolds");
+         //targetBulkVelocity = config.getParameter<real_t>("target_bulk_velocity", 0.05_r);
 
-         targetBulkReynolds = dean_correlation::calculateBulkReynoldsNumber(targetFrictionReynolds);
-         viscosity = 2_r * real_c(channelHalfWidth) * targetBulkVelocity / targetBulkReynolds;
-         targetFrictionVelocity = targetFrictionReynolds * viscosity / real_c(channelHalfWidth);
+         //targetBulkReynolds = dean_correlation::calculateBulkReynoldsNumber(targetFrictionReynolds);
+         //viscosity = 2_r * real_c(channelHalfWidth) * targetBulkVelocity / targetBulkReynolds;
+         //targetFrictionVelocity = targetFrictionReynolds * viscosity / real_c(channelHalfWidth);
+         z0 = config.getParameter<real_t>("z0", 0.1_r);
+
+         // new direct inputs
+         targetFrictionVelocity = config.getParameter<real_t>("target_friction_velocity");
+         targetBulkVelocity     = config.getParameter<real_t>("target_bulk_velocity", 0.05_r);
+         omega                  = config.getParameter<real_t>("omega");
+
+         // safety check for relaxation rate
+         WALBERLA_CHECK_GREATER(omega, real_t(0));
+         WALBERLA_CHECK_LESS(omega, real_t(2));
+
+         // viscosity from LBM relaxation rate
+         viscosity = lbm::collision_model::viscosityFromOmega(omega);
+
+         // derived Reynolds numbers
+         targetFrictionReynolds = targetFrictionVelocity * real_c(channelHalfWidth) / viscosity;
+         targetBulkReynolds     = 2_r * real_c(channelHalfWidth) * targetBulkVelocity / viscosity;
 
          /// TIMESTEPS
 
@@ -184,7 +223,7 @@ namespace walberla {
          // obtained from codegen script -> adapt there
          wallAxis = codegen::wallAxis;
          flowAxis = codegen::flowAxis;
-
+         // Communicating with prm file
          uint_t sizeFlowAxis      = config.getParameter<uint_t>("size_flow_axis", 0);
          uint_t sizeRemainingAxis = config.getParameter<uint_t>("size_remaining_axis", 0);
 
@@ -193,7 +232,7 @@ namespace walberla {
          const auto sizeFactor = channelHalfWidth / uint_t(10);
          if( !sizeFlowAxis) sizeFlowAxis = sizeFactor * 64;
          if( !sizeRemainingAxis) sizeRemainingAxis = sizeFactor * 32;
-
+         // Domain Definition 0 x 1 y z 2 *****************************************************************************
          domainSize[wallAxis] = fullChannel ? 2 * channelHalfWidth : channelHalfWidth;
          domainSize[flowAxis] = sizeFlowAxis;
          domainSize[3- wallAxis - flowAxis] = sizeRemainingAxis;
@@ -275,18 +314,46 @@ namespace walberla {
          timesteps += 1;
 
       }
+         // Alex - Creating global variables for cylinder *******************************************************************************      
+         uint_t cylRadius{0};
+         real_t cylCenterX{0.25_r}; //25% from inlet
+         real_t cylCenterY{0.5_r}; //middle of heght
+         std::string obstacleType{"cylinder"};
+         uint_t cubeHalfX{0}, cubeHalfY{0}, cubeHalfZ{0};
+         real_t objCenterFlowRel{0.25_r};
+         real_t objCenterWallRel{0.50_r};
+         real_t objCenterRemRel{0.50_r};
+         bool cubeOnGround{false};
+
+
 
       uint_t channelHalfWidth{};
       bool fullChannel{};
       Vector3<uint_t> domainSize{};
       Vector3<uint_t> periodicity{true};
 
-      real_t targetFrictionReynolds{};
-      real_t targetBulkReynolds{};
-      real_t targetFrictionVelocity{};
-      real_t targetBulkVelocity{};
+   // ------------------------------------------------------------
+   // Flow control inputs
+   // ------------------------------------------------------------
 
-      real_t viscosity{};
+   // user inputs
+   real_t targetFrictionVelocity{};   // u_tau input
+   real_t targetBulkVelocity{};       // U_bulk input
+   real_t omega{};                    // relaxation rate input
+   real_t z0{};                       // roughness length (ABL)
+
+   // ------------------------------------------------------------
+   // Derived fluid properties
+   // ------------------------------------------------------------
+
+   real_t viscosity{};                // computed from omega
+
+   // ------------------------------------------------------------
+   // Derived Reynolds numbers (diagnostic / logging)
+   // ------------------------------------------------------------
+
+   real_t targetFrictionReynolds{};   // Re_tau = u_tau * delta / nu
+   real_t targetBulkReynolds{};       // Re_bulk = 2*delta*U_bulk / nu
       const real_t density{1.0};
 
       uint_t timesteps{};
@@ -307,7 +374,50 @@ namespace walberla {
       uint_t samplingInterval{};
 
    };
+   // lists of all simulation parameters for easy passing to functions**************************************************************Anowar
+      namespace {
+      void logSimulationParameterSummaryOnRoot(const SimulationParameters & p,
+      const Vector3< uint_t > & numBlocks,
+      const Vector3< uint_t > & cellsPerBlock)
+      {
+      std::ostringstream oss;
 
+      //const real_t omega = lbm::collision_model::omegaFromViscosity(p.viscosity);
+      const real_t omega = p.omega;//*********************************************************************************/ effect of omega
+      const real_t delta = real_c(p.channelHalfWidth);
+      const real_t turnoverTimeSteps = (p.targetFrictionVelocity > real_c(0)) ? (delta / p.targetFrictionVelocity) : real_c(0);
+
+      oss << "- Target / Derived Parameters:";
+      oss << "\n + channel_half_width (cells): " << p.channelHalfWidth;
+      oss << "\n + full_channel: " << (p.fullChannel ? "true" : "false");
+      //oss << "\n + Re_tau (target): " << p.targetFrictionReynolds;
+      oss << "\n + Re_tau (derived): " << p.targetFrictionReynolds;//*********************************************************************************/ effect of friction Reynolds number
+      oss << "\n + Re_bulk (derived): " << p.targetBulkReynolds;
+      //oss << "\n + u_tau (derived): " << p.targetFrictionVelocity;
+      oss << "\n + u_tau (input): " << p.targetFrictionVelocity;//*********************************************************************************/ effect of friction velocity
+      oss << "\n + U_bulk (target): " << p.targetBulkVelocity;
+      oss << "\n + nu (lattice): " << p.viscosity;
+      //oss << "\n + omega (from nu): " << omega;
+      oss << "\n + omega (input): " << omega;//*********************************************************************************/ effect of omega
+
+      oss << "\n- Domain / Numerics:";
+      oss << "\n + wallAxis / flowAxis: " << p.wallAxis << " / " << p.flowAxis;
+      oss << "\n + domainSize (cells): " << p.domainSize;
+      oss << "\n + periodicity: " << p.periodicity;
+      oss << "\n + numBlocks: " << numBlocks;
+      oss << "\n + cellsPerBlock: " << cellsPerBlock;
+      oss << "\n + timesteps: " << p.timesteps;
+      oss << "\n + turnover time (timesteps): " << turnoverTimeSteps;
+
+      oss << "\n- Boundary / Output:";
+      oss << "\n + wall_boundary_condition: " << p.boundaryCondition;
+      oss << "\n + vtkFrequency / vtkStart: " << p.vtkFrequency << " / " << p.vtkStart;
+      oss << "\n + plotFrequency / plotStart: " << p.plotFrequency << " / " << p.plotStart;
+      oss << "\n + samplingStart / interval: " << p.samplingStart << " / " << p.samplingInterval;
+
+      WALBERLA_LOG_INFO_ON_ROOT("TurbulentChannel Parameter Summary:\n" << oss.str());
+      }
+   } // namespace
 
    namespace boundaries {
       void createBoundaryConfig(const SimulationParameters & parameters, Config::Block & boundaryBlock) {
@@ -396,7 +506,7 @@ namespace walberla {
       }
 
       real_t calculateDrivingForce() const {
-
+         //ADD CORIOLIS FUNCTION HERE 
          // forcing term as in Malaspinas (2014) "Wall model for large-eddy simulation based on the lattice Boltzmann method"
          const auto force = targetFrictionVelocity_ * targetFrictionVelocity_ / channelHalfWidth_
                             + (targetBulkVelocity_ - bulkVelocity_) * targetBulkVelocity_ / channelHalfWidth_;
@@ -668,6 +778,7 @@ namespace walberla {
          blockforest::calculateCellDistribution(simulationParameters.domainSize,
                                                 uint_c(mpi::MPIManager::instance()->numProcesses()),
                                                 numBlocks, cellsPerBlock);
+         logSimulationParameterSummaryOnRoot(simulationParameters, numBlocks, cellsPerBlock); // log parameters and domain decomposition summary********************** Anowar
 
          const auto & periodicity = simulationParameters.periodicity;
          auto & domainSize = simulationParameters.domainSize;
@@ -753,7 +864,7 @@ namespace walberla {
       setVelocityFieldsAsmuth<VectorField_T>(
          blocks, velocityFieldId, meanVelocityFieldId,
          simulationParameters.targetFrictionVelocity, simulationParameters.channelHalfWidth,
-         5.5_r, 0.41_r, simulationParameters.viscosity,
+         5.5_r, 0.41_r, simulationParameters.viscosity, simulationParameters.z0,
          simulationParameters.wallAxis, simulationParameters.flowAxis );
 
       forceCalculator.setBulkVelocity(simulationParameters.targetBulkVelocity);
@@ -771,7 +882,8 @@ namespace walberla {
 
       WALBERLA_LOG_INFO_ON_ROOT("Creating sweeps...")
 
-      const auto omega = lbm::collision_model::omegaFromViscosity(simulationParameters.viscosity);
+      //const auto omega = lbm::collision_model::omegaFromViscosity(simulationParameters.viscosity);
+      const auto omega = simulationParameters.omega;//*********************************************************************************/ effect of omega
 #if defined RUN_WITH_SGS
       StreamCollideSweep_T streamCollideSweep(omegaFieldId, pdfFieldId, velocityFieldId, initialForce, omega);
       TKEWelfordSweep_T welfordTKESweep(meanTkeSgsFieldId, tkeSgsFieldId, 0_r);
@@ -793,12 +905,32 @@ namespace walberla {
       Config::Block boundaryBlock;
       boundaries::createBoundaryConfig(simulationParameters, boundaryBlock);
 
+//#if defined FILTERED_VELOCITY
+//     std::unique_ptr<WFB_bottom_T> wfb_bottom_ptr = std::make_unique<WFB_bottom_T>(blocks, pdfFieldId, velocityFieldId, simulationParameters.velocityFilterWidth, omega, simulationParameters.targetFrictionVelocity);
+//      std::unique_ptr<WFB_top_T > wfb_top_ptr = std::make_unique<WFB_top_T>(blocks, pdfFieldId, velocityFieldId, simulationParameters.velocityFilterWidth, omega, simulationParameters.targetFrictionVelocity);
+//#else
+//      std::unique_ptr<WFB_bottom_T> wfb_bottom_ptr = std::make_unique<WFB_bottom_T>(blocks, pdfFieldId, velocityFieldId, omega, simulationParameters.targetFrictionVelocity);
+//      std::unique_ptr<WFB_top_T > wfb_top_ptr = std::make_unique<WFB_top_T>(blocks, pdfFieldId, velocityFieldId, omega, simulationParameters.targetFrictionVelocity);
+//#endif
+//Chnge of WFB model from Spalding's law to MoinObukovSimilarity theory based wall model, which does not require the friction velocity as input and is compatible with filtered velocities. The roughness height z0 is used as input instead. See details in the documentation of WFB_bottom_T and WFB_top_T.
 #if defined FILTERED_VELOCITY
-      std::unique_ptr<WFB_bottom_T> wfb_bottom_ptr = std::make_unique<WFB_bottom_T>(blocks, pdfFieldId, velocityFieldId, simulationParameters.velocityFilterWidth, omega, simulationParameters.targetFrictionVelocity);
-      std::unique_ptr<WFB_top_T > wfb_top_ptr = std::make_unique<WFB_top_T>(blocks, pdfFieldId, velocityFieldId, simulationParameters.velocityFilterWidth, omega, simulationParameters.targetFrictionVelocity);
+std::unique_ptr<WFB_bottom_T> wfb_bottom_ptr =
+    std::make_unique<WFB_bottom_T>(blocks, pdfFieldId, velocityFieldId,
+                                   simulationParameters.velocityFilterWidth,
+                                   simulationParameters.z0);
+
+std::unique_ptr<WFB_top_T> wfb_top_ptr =
+    std::make_unique<WFB_top_T>(blocks, pdfFieldId, velocityFieldId,
+                                simulationParameters.velocityFilterWidth,
+                                simulationParameters.z0);
 #else
-      std::unique_ptr<WFB_bottom_T> wfb_bottom_ptr = std::make_unique<WFB_bottom_T>(blocks, pdfFieldId, velocityFieldId, omega, simulationParameters.targetFrictionVelocity);
-      std::unique_ptr<WFB_top_T > wfb_top_ptr = std::make_unique<WFB_top_T>(blocks, pdfFieldId, velocityFieldId, omega, simulationParameters.targetFrictionVelocity);
+std::unique_ptr<WFB_bottom_T> wfb_bottom_ptr =
+    std::make_unique<WFB_bottom_T>(blocks, pdfFieldId, velocityFieldId,
+                                   simulationParameters.z0);
+
+std::unique_ptr<WFB_top_T> wfb_top_ptr =
+    std::make_unique<WFB_top_T>(blocks, pdfFieldId, velocityFieldId,
+                                simulationParameters.z0);
 #endif
 
       NoSlip_T noSlip(blocks, pdfFieldId);
@@ -807,10 +939,134 @@ namespace walberla {
       geometry::initBoundaryHandling< FlagField_T >(*blocks, flagFieldId, Config::BlockHandle(&boundaryBlock));
       geometry::setNonBoundaryCellsToDomain< FlagField_T >(*blocks, flagFieldId, fluidFlagUID);
 
-      noSlip.fillFromFlagField< FlagField_T >(blocks, flagFieldId, FlagUID("NoSlip"), fluidFlagUID);
-      freeSlip_top.fillFromFlagField< FlagField_T >(blocks, flagFieldId, FlagUID("FreeSlip"), fluidFlagUID);
-      wfb_bottom_ptr->fillFromFlagField< FlagField_T >(blocks, flagFieldId, FlagUID("WFB_bottom"), fluidFlagUID);
-      wfb_top_ptr->fillFromFlagField< FlagField_T >(blocks, flagFieldId, FlagUID("WFB_top"), fluidFlagUID);
+// =======================
+//  ADDING OBSTACLE - ALEX
+// =======================
+if (simulationParameters.obstacleType != "none")
+{
+  const auto & dom = simulationParameters.domainSize;
+  const uint_t flowAxis = simulationParameters.flowAxis;
+  const uint_t wallAxis = simulationParameters.wallAxis;
+  const uint_t remAxis  = 3 - wallAxis - flowAxis;
+
+  // -----------------------
+  // Object center (global)
+  // -----------------------
+  Vector3<real_t> center(0_r, 0_r, 0_r);
+  center[flowAxis] = real_c(dom[flowAxis]) * simulationParameters.objCenterFlowRel;
+  center[wallAxis] = real_c(dom[wallAxis]) * simulationParameters.objCenterWallRel;
+  center[remAxis]  = real_c(dom[remAxis])  * simulationParameters.objCenterRemRel;
+
+  // If cube_on_ground=true, force cube bottom to touch ground (no leak layer).
+  // With cell centers at 0.5, 1.5, 2.5, ... :
+  // want bottommost occupied center at 0.5 => center_y - hy = 0.5 => center_y = hy + 0.5
+  if (simulationParameters.obstacleType == "cube" && simulationParameters.cubeOnGround)
+  {
+    const real_t hy = real_c(simulationParameters.cubeHalfY);
+    if (hy > real_t(0))
+      center[wallAxis] = hy + real_t(0.5);
+  }
+
+  // -----------------------
+  // Flags
+  // -----------------------
+  const FlagUID obstacleUID("Obstacle");
+  const FlagUID noSlipUID("NoSlip");
+  const FlagUID fluidUID("Fluid");   
+
+  uint64_t localObstacleCells = 0;
+
+  for (auto blockIt = blocks->begin(); blockIt != blocks->end(); ++blockIt)
+  {
+    auto * flagField = blockIt->getData<FlagField_T>(flagFieldId);
+    WALBERLA_CHECK_NOT_NULLPTR(flagField);
+
+    const auto obstacleFlag = flagField->registerFlag(obstacleUID);
+    const auto noSlipFlag   = flagField->getFlag(noSlipUID);
+    const auto fluidFlag = flagField->getFlag( FlagUID("Fluid") );
+    const auto ci = flagField->xyzSize();
+    for (auto cellIt = ci.begin(); cellIt != ci.end(); ++cellIt)
+    {
+      // local -> global cell
+      Cell g(*cellIt);
+      blocks->transformBlockLocalToGlobalCell(g, *blockIt);
+
+      // global cell center
+      Vector3<real_t> p;
+      blocks->getCellCenter(p, g);
+
+      bool inside = false;
+
+      if (simulationParameters.obstacleType == "cylinder")
+      {
+        const real_t R = real_c(simulationParameters.cylRadius);
+        if (R > real_t(0))
+        {
+          const real_t dx = p[flowAxis] - center[flowAxis];
+          const real_t dy = p[wallAxis] - center[wallAxis];
+          inside = (dx*dx + dy*dy <= R*R);
+        }
+      }
+      else if (simulationParameters.obstacleType == "cube")
+      {
+        const real_t hx = real_c(simulationParameters.cubeHalfX);
+        const real_t hy = real_c(simulationParameters.cubeHalfY);
+        const real_t hz = real_c(simulationParameters.cubeHalfZ);
+
+        if (hx > real_t(0) && hy > real_t(0) && hz > real_t(0))
+        {
+          inside =
+            std::fabs(p[flowAxis] - center[flowAxis]) <= hx &&
+            std::fabs(p[wallAxis] - center[wallAxis]) <= hy &&
+            std::fabs(p[remAxis]  - center[remAxis])  <= hz;
+        }
+      }
+
+      if (inside)
+      {
+        // Mark as obstacle + NoSlip
+        flagField->addFlag(*cellIt, obstacleFlag);
+        flagField->addFlag(*cellIt, noSlipFlag);
+
+        // CRITICAL: remove Fluid so WFB (and anything using outerUID=Fluid) ignores it
+        flagField->removeFlag(*cellIt, fluidFlag);
+
+        ++localObstacleCells;
+      }
+    }
+  }
+
+  uint64_t globalObstacleCells = localObstacleCells;
+  mpi::allReduceInplace(globalObstacleCells, mpi::SUM);
+
+  WALBERLA_LOG_INFO_ON_ROOT(
+    "Obstacle type=" << simulationParameters.obstacleType
+    << " cylRadius=" << simulationParameters.cylRadius
+    << " cubeHalf=(" << simulationParameters.cubeHalfX << "," << simulationParameters.cubeHalfY << "," << simulationParameters.cubeHalfZ << ")"
+    << " centerRel=(" << simulationParameters.objCenterFlowRel << "," << simulationParameters.objCenterWallRel << "," << simulationParameters.objCenterRemRel << ")"
+    << " cube_on_ground=" << (simulationParameters.cubeOnGround ? "true" : "false")
+    << " obstacleCells=" << globalObstacleCells
+  );
+}
+  if (simulationParameters.boundaryCondition == "NoSlip" || simulationParameters.obstacleType != "none")
+{
+    noSlip.fillFromFlagField<FlagField_T>(blocks, flagFieldId, FlagUID("NoSlip"), fluidFlagUID);
+}
+
+if (!simulationParameters.fullChannel)
+{
+    freeSlip_top.fillFromFlagField<FlagField_T>(blocks, flagFieldId, FlagUID("FreeSlip"), fluidFlagUID);
+}
+
+if (simulationParameters.boundaryCondition == "WFB")
+{
+    wfb_bottom_ptr->fillFromFlagField<FlagField_T>(blocks, flagFieldId, FlagUID("WFB_bottom"), fluidFlagUID);
+
+    if (simulationParameters.fullChannel)
+    {
+        wfb_top_ptr->fillFromFlagField<FlagField_T>(blocks, flagFieldId, FlagUID("WFB_top"), fluidFlagUID);
+    }
+}
 
       //////////////
       /// Output ///

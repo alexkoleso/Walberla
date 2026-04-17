@@ -1,0 +1,61 @@
+TurbulentChannel
+{
+    // -----------------------------
+    // Domain / resolution (cells)
+    // -----------------------------
+    channel_half_width          94; //y
+    size_flow_axis              80; //x
+    size_remaining_axis         80; //z
+    full_channel                0;
+
+    // -----------------------------
+    // Physical outer-scale case
+    // -----------------------------
+    dx_physical                 16.0;
+    z0_physical                 0.10;
+    coriolis_parameter_physical 1e-4;
+    geostrophic_velocity_flow_physical  10;
+    geostrophic_velocity_rem_physical   0.0;
+
+    // -----------------------------
+    // Lattice scaling / numerics
+    // -----------------------------
+    omega                       1.99;
+    target_geostrophic_speed_lb 0.1;
+    initializer_perturbation_amplitude 0.002;
+    velocity_filter_width       2.0;
+
+    timesteps                   1875000;
+    //advective_periods         100;
+
+    // -----------------------------
+    // Wall model / boundary flags
+    // -----------------------------
+    wall_boundary_condition     WFB;
+    sampling_shift              0; // from middle or bottom? look into kernels 
+
+    // -----------------------------
+    // Obstacle selection
+    // -----------------------------
+    obstacle_type               none;
+    cylinder_radius             0;
+    cube_half_x                 0;
+    cube_half_y                 0;
+    cube_half_z                 0;
+    cube_on_ground              0;
+    obj_center_flow             0.25;
+    obj_center_wall             0.55;
+    obj_center_rem              0.50;
+
+    // -----------------------------
+    // Output controls
+    // -----------------------------
+    vtk_frequency               10000;
+    plot_frequency              0;
+    separate_files              0;
+    vtk_start_timesteps         1500000;
+    plot_start_timesteps        0;
+    sampling_start_timesteps    1500000;
+    sampling_interval_timesteps 1000;
+}
+
